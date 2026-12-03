@@ -11,6 +11,15 @@ resource "azurerm_log_analytics_workspace" "main" {
   retention_in_days   = 30
 }
 
+# NEW: Application Insights, storing its data in the Log Analytics workspace
+resource "azurerm_application_insights" "main" {
+  name                = "appi-${var.project_name}"
+  location            = azurerm_resource_group.main.location
+  resource_group_name = azurerm_resource_group.main.name
+  workspace_id        = azurerm_log_analytics_workspace.main.id
+  application_type    = "web"
+}
+
 resource "azurerm_container_app_environment" "main" {
   name                       = "cae-${var.project_name}"
   location                   = azurerm_resource_group.main.location
@@ -79,6 +88,12 @@ resource "azurerm_container_app" "app" {
     value = local.database_url
   }
 
+  # NEW: the Application Insights connection string, stored as a secret
+  secret {
+    name  = "appinsights-connection-string"
+    value = azurerm_application_insights.main.connection_string
+  }
+
   ingress {
     external_enabled = true
     target_port      = 8000
@@ -109,6 +124,12 @@ resource "azurerm_container_app" "app" {
         value = "INFO"
       }
 
+      # NEW: turns on monitoring in the app
+      env {
+        name        = "APPLICATIONINSIGHTS_CONNECTION_STRING"
+        secret_name = "appinsights-connection-string"
+      }
+
       liveness_probe {
         transport = "HTTP"
         port      = 8000
@@ -137,4 +158,39 @@ resource "azurerm_role_assignment" "github_actions_deploy" {
   scope                = azurerm_resource_group.main.id
   role_definition_name = "Contributor"
   principal_id         = var.github_actions_principal_id
+}
+
+# NEW: who gets notified when an alert fires
+resource "azurerm_monitor_action_group" "email" {
+  name                = "ag-${var.project_name}"
+  resource_group_name = azurerm_resource_group.main.name
+  short_name          = "urlalerts"
+
+  email_receiver {
+    name          = "owner"
+    email_address = var.alert_email
+  }
+}
+
+# NEW: alert when requests start failing
+resource "azurerm_monitor_metric_alert" "failed_requests" {
+  name                = "alert-${var.project_name}-failed-requests"
+  resource_group_name = azurerm_resource_group.main.name
+  scopes              = [azurerm_application_insights.main.id]
+  description         = "More than 5 failed requests within 5 minutes"
+  severity            = 2
+  frequency           = "PT1M"
+  window_size         = "PT5M"
+
+  criteria {
+    metric_namespace = "microsoft.insights/components"
+    metric_name      = "requests/failed"
+    aggregation      = "Count"
+    operator         = "GreaterThan"
+    threshold        = 5
+  }
+
+  action {
+    action_group_id = azurerm_monitor_action_group.email.id
+  }
 }

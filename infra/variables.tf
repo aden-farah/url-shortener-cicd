@@ -19,3 +19,8 @@ variable "github_actions_principal_id" {
   description = "Object ID of the service principal GitHub Actions uses to deploy"
   type        = string
 }
+
+variable "alert_email" {
+  description = "Email address that receives monitoring alerts"
+  type        = string
+}
