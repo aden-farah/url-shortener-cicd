@@ -103,14 +103,16 @@ jobs:
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
           allow-no-subscriptions: true
 
       - name: Deploy new image to Container Apps
         id: deploy
+        env:
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
         run: |
           az config set extension.use_dynamic_install=yes_without_prompt
-          if ! az containerapp show --name ca-urlshortener --resource-group rg-urlshortener --output none 2>/dev/null; then
+          if ! az account set --subscription "$AZURE_SUBSCRIPTION_ID" 2>/dev/null \
+            || ! az containerapp show --name ca-urlshortener --resource-group rg-urlshortener --output none 2>/dev/null; then
             echo "::notice::Container App not found or not accessible (infrastructure is probably not running). Skipping deploy."
             echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
