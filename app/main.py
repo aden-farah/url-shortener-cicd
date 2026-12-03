@@ -16,8 +16,13 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import models
-from app.config import APPLICATIONINSIGHTS_CONNECTION_STRING, LOG_LEVEL
+from app.config import (
+    APPLICATIONINSIGHTS_CONNECTION_STRING,
+    LOG_LEVEL,
+    RATE_LIMIT_PER_MINUTE,
+)
 from app.db import get_db
+from app.rate_limit import RateLimiter
 
 logging.basicConfig(
     level=LOG_LEVEL,
@@ -36,6 +41,7 @@ if APPLICATIONINSIGHTS_CONNECTION_STRING:
 APP_DIRECTORY = Path(__file__).resolve().parent
 MAX_SHORT_CODE_ATTEMPTS = 5
 DbSession = Annotated[Session, Depends(get_db)]
+shorten_rate_limit = RateLimiter(limit=RATE_LIMIT_PER_MINUTE, window_seconds=60)
 
 
 @asynccontextmanager
@@ -128,7 +134,11 @@ def ready(db: DbSession):
     return {"status": "ready"}
 
 
-@app.post("/shorten", status_code=201)
+@app.post(
+    "/shorten",
+    status_code=201,
+    dependencies=[Depends(shorten_rate_limit)],
+)
 def shorten_url(
     payload: URLRequest,
     request: Request,

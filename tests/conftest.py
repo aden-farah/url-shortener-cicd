@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.db import engine
-from app.main import app
+from app.main import app, shorten_rate_limit
 
 
 @pytest.fixture(scope="session")
@@ -28,6 +28,7 @@ def client(apply_migrations):
 
 @pytest.fixture(autouse=True)
 def clean_database(client):
+    shorten_rate_limit.reset()
     with engine.begin() as connection:
         connection.execute(text("TRUNCATE TABLE urls RESTART IDENTITY"))
     yield

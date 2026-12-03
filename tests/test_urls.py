@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from app.db import SessionLocal, get_db
-from app.main import app, generate_short_code
+from app.main import app, generate_short_code, shorten_rate_limit
 from app.models import URL
 
 EXAMPLE_URL = "https://example.com/some/page"
@@ -117,3 +117,13 @@ def test_ready_returns_503_when_database_is_down(client):
 
     assert response.status_code == 503
     assert response.json() == {"status": "unavailable"}
+
+
+def test_shorten_is_rate_limited(client):
+    for _ in range(shorten_rate_limit.limit):
+        create_short_url(client)
+
+    response = client.post("/shorten", json={"url": EXAMPLE_URL})
+
+    assert response.status_code == 429
+    assert "Retry-After" in response.headers
