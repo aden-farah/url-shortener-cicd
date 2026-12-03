@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
+from azure.monitor.opentelemetry import configure_azure_monitor
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,7 +16,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app import models
-from app.config import LOG_LEVEL
+from app.config import APPLICATIONINSIGHTS_CONNECTION_STRING, LOG_LEVEL
 from app.db import get_db
 
 logging.basicConfig(
@@ -23,6 +24,13 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 logger = logging.getLogger("url_shortener")
+
+if APPLICATIONINSIGHTS_CONNECTION_STRING:
+    configure_azure_monitor(
+        connection_string=APPLICATIONINSIGHTS_CONNECTION_STRING,
+        logger_name="url_shortener",
+    )
+    logger.info("Azure Monitor telemetry enabled")
 
 APP_DIRECTORY = Path(__file__).resolve().parent
 MAX_SHORT_CODE_ATTEMPTS = 5
