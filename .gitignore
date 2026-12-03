@@ -6,3 +6,10 @@ venv/
 .vscode/
 .pytest_cache/
 .ruff_cache/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
