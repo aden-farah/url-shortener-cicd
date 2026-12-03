@@ -123,5 +123,18 @@ resource "azurerm_container_app" "app" {
     }
   }
 
+  lifecycle {
+    ignore_changes = [
+      template[0].container[0].image,
+      workload_profile_name,
+    ]
+  }
+
   depends_on = [azurerm_postgresql_flexible_server_firewall_rule.allow_azure_services]
+}
+
+resource "azurerm_role_assignment" "github_actions_deploy" {
+  scope                = azurerm_resource_group.main.id
+  role_definition_name = "Contributor"
+  principal_id         = var.github_actions_principal_id
 }
