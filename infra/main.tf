@@ -154,6 +154,46 @@ resource "azurerm_container_app" "app" {
   depends_on = [azurerm_postgresql_flexible_server_firewall_rule.allow_azure_services]
 }
 
+resource "azurerm_container_app_job" "migrate" {
+  name                         = "caj-${var.project_name}-migrate"
+  location                     = azurerm_resource_group.main.location
+  resource_group_name          = azurerm_resource_group.main.name
+  container_app_environment_id = azurerm_container_app_environment.main.id
+  replica_timeout_in_seconds   = 300
+  replica_retry_limit          = 1
+
+  manual_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+  }
+
+  secret {
+    name  = "database-url"
+    value = local.database_url
+  }
+
+  template {
+    container {
+      name    = "migrate"
+      image   = "ghcr.io/aden-farah/url-shortener-cicd:${var.image_tag}"
+      cpu     = 0.25
+      memory  = "0.5Gi"
+      command = ["alembic", "upgrade", "head"]
+
+      env {
+        name        = "DATABASE_URL"
+        secret_name = "database-url"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+
+  depends_on = [azurerm_postgresql_flexible_server_firewall_rule.allow_azure_services]
+}
+
 resource "azurerm_role_assignment" "github_actions_deploy" {
   scope                = azurerm_resource_group.main.id
   role_definition_name = "Contributor"
