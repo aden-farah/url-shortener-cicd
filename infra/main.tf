@@ -106,7 +106,12 @@ resource "azurerm_container_app" "app" {
 
   template {
     min_replicas = 0
-    max_replicas = 1
+    max_replicas = 3
+
+    http_scale_rule {
+      name                = "http-concurrency"
+      concurrent_requests = "10"
+    }
 
     container {
       name   = "app"
@@ -188,7 +193,10 @@ resource "azurerm_container_app_job" "migrate" {
   }
 
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [
+      template[0].container[0].image,
+      workload_profile_name,
+    ]
   }
 
   depends_on = [azurerm_postgresql_flexible_server_firewall_rule.allow_azure_services]
