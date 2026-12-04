@@ -1,4 +1,5 @@
 import os
+import socket
 
 
 def get_required_env(name: str) -> str:
@@ -16,3 +17,4 @@ APPLICATIONINSIGHTS_CONNECTION_STRING = os.getenv(
     "APPLICATIONINSIGHTS_CONNECTION_STRING"
 )
 RATE_LIMIT_PER_MINUTE = int(os.getenv("RATE_LIMIT_PER_MINUTE", "10"))
+REPLICA_NAME = os.getenv("CONTAINER_APP_REPLICA_NAME") or socket.gethostname()

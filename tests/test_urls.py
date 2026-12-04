@@ -127,3 +127,9 @@ def test_shorten_is_rate_limited(client):
 
     assert response.status_code == 429
     assert "Retry-After" in response.headers
+
+
+def test_responses_include_replica_name_header(client):
+    response = client.get("/health")
+
+    assert response.headers["X-Replica-Name"]
