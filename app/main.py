@@ -20,6 +20,7 @@ from app.config import (
     APPLICATIONINSIGHTS_CONNECTION_STRING,
     LOG_LEVEL,
     RATE_LIMIT_PER_MINUTE,
+    REPLICA_NAME,
 )
 from app.db import get_db
 from app.rate_limit import RateLimiter
@@ -52,6 +53,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="URL Shortener API", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def add_replica_name_header(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Replica-Name"] = REPLICA_NAME
+    return response
+
 
 app.mount(
     "/static",
