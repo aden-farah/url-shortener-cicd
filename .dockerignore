@@ -1,9 +1,17 @@
 .venv/
+venv/
 .env
 .git/
 .gitignore
+.github/
 .vscode/
 __pycache__/
 *.pyc
 .pytest_cache/
 .ruff_cache/
+infra/
+docs/
+tests/
+README.md
+compose.yml
+*:Zone.Identifier   

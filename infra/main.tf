@@ -11,7 +11,7 @@ resource "azurerm_log_analytics_workspace" "main" {
   retention_in_days   = 30
 }
 
-# NEW: Application Insights, storing its data in the Log Analytics workspace
+# Application Insights, storing its data in the Log Analytics workspace
 resource "azurerm_application_insights" "main" {
   name                = "appi-${var.project_name}"
   location            = azurerm_resource_group.main.location
@@ -88,7 +88,7 @@ resource "azurerm_container_app" "app" {
     value = local.database_url
   }
 
-  # NEW: the Application Insights connection string, stored as a secret
+  # the Application Insights connection string, stored as a secret
   secret {
     name  = "appinsights-connection-string"
     value = azurerm_application_insights.main.connection_string
@@ -129,7 +129,7 @@ resource "azurerm_container_app" "app" {
         value = "INFO"
       }
 
-      # NEW: turns on monitoring in the app
+      # turns on monitoring in the app
       env {
         name        = "APPLICATIONINSIGHTS_CONNECTION_STRING"
         secret_name = "appinsights-connection-string"
@@ -208,7 +208,7 @@ resource "azurerm_role_assignment" "github_actions_deploy" {
   principal_id         = var.github_actions_principal_id
 }
 
-# NEW: who gets notified when an alert fires
+# who gets notified when an alert fires
 resource "azurerm_monitor_action_group" "email" {
   name                = "ag-${var.project_name}"
   resource_group_name = azurerm_resource_group.main.name
@@ -220,7 +220,7 @@ resource "azurerm_monitor_action_group" "email" {
   }
 }
 
-# NEW: alert when requests start failing
+# alert when requests start failing
 resource "azurerm_monitor_metric_alert" "failed_requests" {
   name                = "alert-${var.project_name}-failed-requests"
   resource_group_name = azurerm_resource_group.main.name

@@ -148,6 +148,8 @@ pip install -r requirements-dev.txt
 docker compose up -d db
 docker exec url-shortener-db createdb -U postgres url_shortener_test
 
+export TEST_DATABASE_URL=postgresql+psycopg://postgres:change-me@localhost:5433/url_shortener_test
+
 python -m pytest -v
 ```
 
