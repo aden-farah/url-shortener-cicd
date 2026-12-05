@@ -93,6 +93,10 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
 
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+
     permissions:
       id-token: write
       contents: read
@@ -148,3 +152,20 @@ jobs:
           echo "Migrations succeeded, deploying $IMAGE"
           az containerapp update --name "$APP" --resource-group "$RG" --image "$IMAGE" --output none
           echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test /ready
+        if: steps.deploy.outputs.deployed == 'true'
+        run: |
+          FQDN=$(az containerapp show --name ca-urlshortener --resource-group rg-urlshortener \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          for i in $(seq 1 10); do
+            if curl --fail --silent --show-error --max-time 30 "https://$FQDN/ready"; then
+              echo
+              echo "Smoke test passed"
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying in 10 seconds"
+            sleep 10
+          done
+          echo "::error::Smoke test failed: /ready did not return 200"
+          exit 1
