@@ -1,5 +1,7 @@
 # URL Shortener on Azure Container Apps
 
+![CI](https://github.com/aden-farah/url-shortener-cicd/actions/workflows/ci.yml/badge.svg)
+
 A URL shortener built with FastAPI and PostgreSQL, deployed to Azure Container Apps through a full CI/CD pipeline.
 
 The application itself is intentionally simple. The point of the project is everything around it: containers, automated testing, security scanning, infrastructure as code, passwordless deployment, monitoring and autoscaling. I built it step by step, starting from an app on my laptop and ending with a pipeline that tests, scans and deploys every merge to Azure.
