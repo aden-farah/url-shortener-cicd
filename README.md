@@ -1,66 +1,127 @@
-# URL Shortener
+# URL Shortener on Azure Container Apps
 
-A URL shortener built with FastAPI and PostgreSQL.
+A URL shortener built with FastAPI and PostgreSQL, deployed to Azure Container Apps through a full CI/CD pipeline.
 
-The application itself is intentionally simple. The goal of this project is to learn backend development, databases, containers and CI, and to take the same application further step by step: deployment to Microsoft Azure, infrastructure as code and monitoring, and later Kubernetes.
+The application itself is intentionally simple. The point of the project is everything around it: containers, automated testing, security scanning, infrastructure as code, passwordless deployment, monitoring and autoscaling. I built it step by step, starting from an app on my laptop and ending with a pipeline that tests, scans and deploys every merge to Azure.
 
-## Features
-
-- Create a short code for a long URL
-- Redirect short URLs to the original URL
-- Click counter for each short link
-- Links stored in PostgreSQL and kept after restarts
-- Simple frontend using HTML, CSS and Jinja2
-- URL validation: only `http` and `https` URLs are accepted
-- Clear error responses: `404` for unknown short codes and `422` for invalid URLs
-- Retries automatically if a generated short code is already taken
-- `/health` endpoint to check that the application is running
-- `/ready` endpoint to check that the application can reach the database
-- Application logging
-
-## How it is built
-
-- **Docker:** slim Python image running as a non-root user
-- **Docker Compose:** runs the application and PostgreSQL together locally
-- **Alembic:** database schema changes are managed through versioned migrations
-- **pytest:** automated tests run against a separate PostgreSQL test database
-- **Ruff:** checks the Python code and formatting
-- **GitHub Actions:** CI runs on pull requests and pushes to `main`
-- **Trivy:** scans the Docker image for known vulnerabilities
-- **GitHub Container Registry:** successful images from `main` are published to GHCR
+> **Note:** The Azure environment is torn down between work sessions to keep costs low, so there is no permanently running demo. The whole environment can be recreated from the Terraform code in `infra/`.
 
 ## Architecture
 
-Current local setup:
+![Architecture](docs/images/architecture.png)
 
-```mermaid
-flowchart LR
-    User[Browser] -->|HTTP :8000| App[FastAPI container]
-    App -->|SQLAlchemy| DB[(PostgreSQL container)]
-    DB --- Volume[(postgres_data volume)]
-```
+**Delivery:** every pull request is tested and scanned. On merge to `main`, the image is pushed to GitHub Container Registry, GitHub Actions logs in to Azure with OpenID Connect, runs the database migrations as a separate job, and only then deploys the new image.
 
-CI pipeline:
+**Runtime:** requests come in over HTTPS through the Container Apps ingress, which load-balances across 0 to 3 replicas of the app. The app talks to PostgreSQL Flexible Server over TLS and sends telemetry to Application Insights.
 
-```mermaid
-flowchart LR
-    A[Pull request or push to main] --> B[Ruff checks]
-    B --> C[pytest with PostgreSQL]
-    C --> D[Docker build]
-    D --> E[Trivy scan]
-    E --> F[Push to GHCR<br/>main only]
-```
+## Features
 
-## Tech Stack
+- Create a short code for a long URL and redirect to the original URL
+- Click counter for each short link, updated atomically in the database
+- URL validation: only `http` and `https` URLs are accepted
+- Rate limiting: 10 new short links per minute per client IP
+- Retries automatically if a generated short code is already taken
+- `/health` (is the process alive) and `/ready` (can it reach the database) endpoints
+- Application logging
+- Every response includes an `X-Replica-Name` header showing which replica answered
+
+## Tech stack
 
 | Area | Tools |
 |---|---|
 | Backend | Python, FastAPI, Uvicorn |
 | Database | PostgreSQL, SQLAlchemy, Alembic |
-| Frontend | HTML, CSS, Jinja2 |
 | Containers | Docker, Docker Compose |
 | Testing and quality | pytest, Ruff |
-| CI and security | GitHub Actions, Trivy, GitHub Container Registry |
+| CI/CD | GitHub Actions, GitHub Container Registry |
+| Security | Trivy, OpenID Connect (workload identity federation) |
+| Cloud | Azure Container Apps, Azure Database for PostgreSQL Flexible Server |
+| Infrastructure as code | Terraform |
+| Monitoring | Application Insights (OpenTelemetry), Log Analytics, Azure Monitor alerts |
+
+## CI/CD pipeline
+
+![GitHub Actions run](docs/images/github-actions.png)
+
+Every pull request and every push to `main` runs:
+
+1. **Ruff** checks the code and formatting
+2. **pytest** runs the tests against a PostgreSQL service container, with the schema built from the Alembic migrations
+3. **Docker build** builds the image
+4. **Trivy** scans the image and fails the build on fixable high or critical vulnerabilities
+
+![CI steps](docs/images/ci-steps.png)
+
+On pushes to `main`, two more things happen:
+
+5. The image that passed these checks is pushed to **GHCR**, tagged with the commit SHA
+6. The **deploy job** logs in to Azure with **OIDC**, runs the **migration job**, waits for it to succeed, then deploys the new image and runs a **smoke test** against `/ready`
+
+If the migration fails, the app is not updated, so the previous version keeps running. If the Azure environment is not running, the deploy job skips instead of failing.
+
+Pull requests cannot be merged into `main` unless the CI pipeline passes.
+
+### Passwordless deployment with OIDC
+
+GitHub Actions has no Azure password. Azure trusts short-lived tokens issued by GitHub, but only for this repository's `main` branch. The only values stored in GitHub are three IDs, which are not secret on their own:
+
+![GitHub repository secrets](docs/images/github-secrets.png)
+
+## Azure infrastructure
+
+Everything is defined in Terraform in [`infra/`](infra/):
+
+![Azure resource group](docs/images/resource-group.png)
+
+| Resource | Purpose |
+|---|---|
+| Resource group | Holds everything for the project |
+| Container Apps environment | Shared hosting environment with built-in ingress |
+| Container App | The application, 0 to 3 replicas, HTTPS only |
+| Container Apps Job | Runs `alembic upgrade head` once per deploy |
+| PostgreSQL Flexible Server | Managed database, TLS required, 7-day backups |
+| Log Analytics workspace | Logs from the containers and Application Insights |
+| Application Insights | Requests, dependencies, exceptions and application logs |
+| Alert rule and action group | Emails me if more than 5 requests fail within 5 minutes |
+| Role assignment | Gives the GitHub Actions identity Contributor on this resource group only |
+
+The database password is generated by Terraform and passed to the app as a Container Apps secret. It is never stored in the repository.
+
+The project runs in **North Europe**. PostgreSQL Flexible Server was not available to my subscription in Norway East, and Sweden Central had no capacity for the smallest size when I deployed.
+
+### Database migrations as a job
+
+Migrations run in a separate Container Apps Job, using the same image as the app with a different command. The pipeline starts the job and only deploys the new app version once it has succeeded:
+
+![Migration job runs](docs/images/migration-job-runs.png)
+
+## Autoscaling and load test
+
+The app scales on concurrent HTTP requests: about 10 per replica, between 0 and 3 replicas. With no traffic it scales to zero and costs almost nothing.
+
+I tested it with [`hey`](https://github.com/rakyll/hey), sending 50 concurrent requests for 2 minutes:
+
+| Result | Value |
+|---|---|
+| Successful requests | 46,649 (all `200`) |
+| Throughput | ~389 requests per second |
+| Median response time | 52 ms |
+| 95th percentile | 0.21 s |
+| 99th percentile | 0.49 s |
+
+The app scaled from 0 to 3 replicas during the test, and back to 0 afterwards:
+
+![Replica count during the load test](docs/images/replica-count.png)
+
+Counting the `X-Replica-Name` header over 30 requests showed the ingress spreading the load across all three replicas:
+
+```text
+     11 x-replica-name: ca-urlshortener--0000003-5db68fc4f9-f7d2z
+      8 x-replica-name: ca-urlshortener--0000003-5db68fc4f9-sg4q5
+     11 x-replica-name: ca-urlshortener--0000003-5db68fc4f9-x8kvt
+```
+
+The test also showed the cost of scaling to zero: the first wave of requests waited about 7 seconds while the first replica started, and 100 requests (0.2%) timed out during that cold start. Setting `min_replicas = 1` would remove the cold start, at the cost of always paying for one replica.
 
 ## Running locally
 
@@ -73,16 +134,11 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Open:
+Open http://localhost:8000.
 
-```text
-http://localhost:8000
-```
+Docker Compose starts PostgreSQL, runs the migrations in a separate `migrate` container, and starts the app only after the migrations have succeeded. `.env.example` contains development-only placeholder values.
 
-Docker Compose reads the database credentials from a `.env` file, which is not committed. `.env.example` lists the required variables with development-only placeholder values. The application reads its database connection from the `DATABASE_URL` environment variable and does not start if it is missing.
 ## Running the tests
-
-The tests need Python 3.12 and the PostgreSQL container from Docker Compose.
 
 ```bash
 python3 -m venv .venv
@@ -95,72 +151,91 @@ docker exec url-shortener-db createdb -U postgres url_shortener_test
 python -m pytest -v
 ```
 
-The tests use a separate database called `url_shortener_test`, so they do not touch the local development data.
+The tests use a separate `url_shortener_test` database, built from the Alembic migrations, so they never touch local development data.
 
-## CI Pipeline
+## Deploying to Azure
 
-Pull requests and pushes to `main` run:
+One-time setup:
 
-1. **Ruff** checks the code and formatting
-2. **pytest** runs the tests against PostgreSQL
-3. **Docker** builds the application image
-4. **Trivy** scans the image for high and critical vulnerabilities
+1. An app registration in Entra ID with a federated credential for this repository's `main` branch
+2. Three repository secrets in GitHub: `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID`
+3. An `infra/terraform.tfvars` file (not committed) with `github_actions_principal_id` and `alert_email`
 
-On pushes to `main`, the image that passed these checks is published to GitHub Container Registry and tagged with the commit SHA and `latest`.
-Pull requests cannot be merged into `main` unless the CI pipeline passes.
+Create the environment:
+
+```bash
+az login
+export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+cd infra
+terraform init
+terraform apply -var="image_tag=$(git rev-parse HEAD)"
+az containerapp job start --name caj-urlshortener-migrate --resource-group rg-urlshortener
+```
+
+The last command runs the migrations once on a new database. After that, the pipeline runs them automatically on every deploy.
+
+Tear it down again with `terraform destroy`.
 
 ## API
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/` | Web interface |
-| `GET` | `/health` | Returns `200` if the application is running |
-| `GET` | `/ready` | Returns `200` if the database is reachable, `503` if not |
-| `POST` | `/shorten` | Creates a short URL |
-| `GET` | `/{short_code}` | Redirects to the original URL, or returns `404` if it does not exist |
+| `GET` | `/health` | `200` if the process is running |
+| `GET` | `/ready` | `200` if the database is reachable, `503` if not |
+| `POST` | `/shorten` | Creates a short URL. Body: `{"url": "https://example.com"}`. Returns `429` when rate limited |
+| `GET` | `/{short_code}` | Redirects (`307`) to the original URL, or `404` |
 
-## Project Structure
+## Design decisions and trade-offs
+
+- **OIDC instead of stored credentials.** No long-lived Azure password exists, so there is nothing to leak or rotate.
+- **Migrations as a separate job.** With several replicas, running migrations at startup could make them run concurrently. The job runs them exactly once, before the new version is deployed.
+- **Terraform owns the infrastructure, CD owns the image version.** Terraform ignores the running image, so applying infrastructure changes never rolls back a deployment.
+- **Scale to zero.** Cheap when idle, at the cost of a cold start on the first request.
+- **Public database endpoint with a firewall.** The database only accepts connections from Azure services, with TLS and a generated password. A production setup would use private networking (VNet integration), which costs more and adds complexity.
+- **In-memory rate limiting.** Simple and dependency-free, but each replica keeps its own counters, so the effective limit grows with the number of replicas. A shared store such as Redis would fix that.
+
+## Known limitations
+
+- Terraform state is stored locally, not in a remote backend
+- The rate limiter trusts the `X-Forwarded-For` header from any address, so a determined client could bypass it
+- The deploy job cannot tell "environment not running" apart from "missing permissions"; both make it skip
+- No custom domain, because the default Azure address changes each time the environment is recreated
+- Single region and a single environment, with no separate staging
+
+## Project structure
 
 ```text
 url-shortener-cicd/
-├── app/                  # FastAPI application
-│   ├── main.py           # Routes and application logic
-│   ├── config.py         # Settings from environment variables
-│   ├── db.py             # Database connection and sessions
-│   ├── models.py         # SQLAlchemy model
-│   ├── templates/        # HTML template
-│   └── static/           # CSS and JavaScript
-├── migrations/           # Alembic migrations
-├── tests/                # pytest tests
-├── .github/workflows/    # CI pipeline
+├── app/                   # FastAPI application
+│   ├── main.py            # Routes, middleware and application logic
+│   ├── config.py          # Settings from environment variables
+│   ├── db.py              # Database connection and sessions
+│   ├── models.py          # SQLAlchemy model
+│   ├── rate_limit.py      # In-memory rate limiter
+│   ├── templates/         # HTML template
+│   └── static/            # CSS and JavaScript
+├── migrations/            # Alembic migrations
+├── tests/                 # pytest tests
+├── infra/                 # Terraform for Azure
+├── docs/images/           # Diagrams and screenshots
+├── .github/workflows/     # CI/CD pipeline
 ├── Dockerfile
 ├── compose.yml
-├── requirements.txt      # Application dependencies
-└── requirements-dev.txt  # Development and test dependencies
+├── requirements.txt       # Application dependencies
+└── requirements-dev.txt   # Development and test dependencies
 ```
 
-## Project Status
+## Roadmap
 
-🚧 **Work in progress**
+- Extract the Terraform into a reusable module that other applications can use
+- Store Terraform state in a remote backend
+- Custom domain with a managed certificate
+- Private networking between the app and the database
+- Later: migrate the same application to Azure Kubernetes Service (AKS)
 
-The application works locally and CI is in place. Cloud deployment and continuous deployment are not implemented yet.
+## Why I built this
 
-### Roadmap
+I started this project to get hands-on experience with how a backend application works together with a database and Docker.
 
-Planned next:
-
-- Deploy the application to Microsoft Azure using Azure Container Apps
-- Use Terraform to create the Azure infrastructure
-- Use Azure Database for PostgreSQL for the production database
-- Add continuous deployment from GitHub Actions to Azure using OpenID Connect
-- Handle production secrets and configuration properly
-- Add monitoring with Azure Monitor and Application Insights
-- Add HTTPS-aware URL handling and rate limiting before making the application public
-
-Later, after learning Kubernetes properly, I want to use this project to learn Azure Kubernetes Service (AKS).
-
-## Why I Built This
-
-I started this project to get more hands-on experience with how a backend application works together with a database and Docker.
-
-I also wanted to build something that I could later take further with cloud deployment, CI/CD and monitoring instead of only running it locally.
+I wanted to build something I could take further with cloud deployment, CI/CD and monitoring instead of only running it locally, and to understand every piece well enough to explain why it is there.

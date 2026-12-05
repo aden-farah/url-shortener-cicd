@@ -6,6 +6,7 @@ venv/
 .vscode/
 .pytest_cache/
 .ruff_cache/
+*:Zone.Identifier
 
 # Terraform
 .terraform/
